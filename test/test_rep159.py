@@ -212,7 +212,7 @@ def test_named_parent_package_keeps_no_dependencies(use_distro, caplog):
     with caplog.at_level(logging.INFO, logger='rosinstall_generator'):
         data = generate_rosinstall('bin_child', ['base_msgs'], deps=True)
     assert _names(data) == {'base_msgs'}
-    assert 'Not adding the dependencies of the named packages' in caplog.text
+    assert 'Not adding the dependencies of the named package' in caplog.text
     assert 'base_msgs' in caplog.text
 
 
@@ -225,7 +225,7 @@ def test_deps_only_of_named_parent_package(use_distro, caplog):
             'bin_child', ['base_msgs'], deps=True, deps_only=True)
     assert _names(data) == set()
     assert 'kept' not in caplog.text
-    assert 'Not adding the dependencies of the named packages' in caplog.text
+    assert 'Not adding the dependencies of the named package' in caplog.text
     assert '--include-binary-import-parents' in caplog.text
 
 
@@ -294,6 +294,59 @@ def test_logs_the_parent_packages_left_out(use_distro, caplog):
     assert "'bin_child' uses as binaries released by base" in caplog.text
     assert 'base_core, base_msgs' in caplog.text
     assert '--include-binary-import-parents' in caplog.text
+
+
+def _log(use_distro, caplog, distro_name, names, **kwargs):
+    use_distro(distro_name)
+    with caplog.at_level(logging.INFO, logger='rosinstall_generator'):
+        data = generate_rosinstall(distro_name, names, **kwargs)
+    return _names(data), caplog.text
+
+
+@requires_rep159
+def test_logs_one_dependency_left_out(use_distro, caplog):
+    _, log = _log(
+        use_distro, caplog, 'bin_child', ['child_app'], deps=True,
+        deps_depth=1)
+    assert 'Leaving out 1 dependency that' in log
+    assert ': base_core. Install the binaries' in log
+
+
+@requires_rep159
+def test_logs_no_excluded_dependency_left_out(use_distro, caplog):
+    _, log = _log(
+        use_distro, caplog, 'bin_child', ['child_app'], deps=True,
+        excludes=['base_core'])
+    assert 'base_msgs' in log
+    assert 'base_core' not in log
+
+
+@requires_rep159
+def test_logs_no_named_package_left_out(use_distro, caplog):
+    names, log = _log(
+        use_distro, caplog, 'bin_child', ['child_lib', 'base_msgs'],
+        deps=True)
+    assert names == {'child_lib', 'base_msgs'}
+    assert 'Not adding the dependencies' in log
+    assert log.count('base_msgs') == 1
+
+
+@requires_rep159
+def test_logs_the_dependencies_left_out_on_the_deps_up_to_path(
+        use_distro, caplog):
+    """base_core is the target, base_msgs on the way to it."""
+    _, log = _log(
+        use_distro, caplog, 'bin_child', ['child_app'],
+        deps_up_to=['base_core'], wet_only=True)
+    assert 'Leaving out 1 dependency that' in log
+    assert ': base_msgs.' in log
+    assert 'base_core' not in log
+
+
+@requires_rep159
+def test_logs_the_repositories_left_out_by_repos_all(use_distro, caplog):
+    _, log = _log(use_distro, caplog, 'bin_child', [], repo_names=['ALL'])
+    assert "'--repos ALL' leaves out 2 repositories whose packages" in log
 
 
 @requires_rep159

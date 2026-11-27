@@ -240,12 +240,16 @@ def _taken_from_binary_import_parents(distro_name, origins):
         distro_name, ', '.join(sorted(set(origins))))
 
 
+def _count(number, singular, plural):
+    return '%d %s' % (number, singular if number == 1 else plural)
+
+
 def _without_binary_import_parent_packages(distro_name, names):
     parent_packages = get_binary_import_parent_packages(get_wet_distro(distro_name))
     left_out = set(names) & set(parent_packages)
     if left_out:
-        logger.info("'%s' leaves out the %d packages that %s, use '%s' to include them" % (
-            ARG_ALL_PACKAGES, len(left_out),
+        logger.info("'%s' leaves out %s that %s, unless '%s' is given." % (
+            ARG_ALL_PACKAGES, _count(len(left_out), 'package', 'packages'),
             _taken_from_binary_import_parents(distro_name, [parent_packages[n] for n in left_out]),
             ARG_INCLUDE_BINARY_IMPORT_PARENTS))
     return set(names) - left_out
@@ -255,26 +259,26 @@ def _without_binary_import_parent_repositories(distro_name, repo_names):
     parent_repos = get_binary_import_parent_repositories(get_wet_distro(distro_name))
     left_out = set(repo_names) & set(parent_repos)
     if left_out:
-        logger.info("'%s' leaves out the %d repositories that %s, use '%s' to include them" % (
-            ARG_ALL_PACKAGES, len(left_out),
+        logger.info("'--repos %s' leaves out %s whose packages %s, unless '%s' is given." % (
+            ARG_ALL_PACKAGES, _count(len(left_out), 'repository', 'repositories'),
             _taken_from_binary_import_parents(distro_name, [parent_repos[n] for n in left_out]),
             ARG_INCLUDE_BINARY_IMPORT_PARENTS))
     return set(repo_names) - left_out
 
 
-def _log_binary_import_parent_dependencies(distro_name, package_names, parent_packages, reached):
+def _log_binary_import_parent_dependencies(distro_name, package_names, parent_packages, left_out):
     named = set(package_names) & set(parent_packages)
     if named:
         # with '--deps-only' the named packages are not kept either
-        logger.info("Not adding the dependencies of the named packages that %s: %s. Use '%s' to add them." % (
+        logger.info("Not adding the dependencies of the named %s that %s: %s. Use '%s' to add them." % (
+            'package' if len(named) == 1 else 'packages',
             _taken_from_binary_import_parents(distro_name, [parent_packages[n] for n in named]),
             ', '.join(sorted(named)), ARG_INCLUDE_BINARY_IMPORT_PARENTS))
-    left_out = set(reached) & set(parent_packages)
     if left_out:
-        logger.info("The selected packages depend on %d packages that %s. They are left out: install them as binaries, or use '%s'. %s" % (
-            len(left_out),
+        logger.info("Leaving out %s that %s: %s. Install the binaries, or use '%s' to build from source." % (
+            _count(len(left_out), 'dependency', 'dependencies'),
             _taken_from_binary_import_parents(distro_name, [parent_packages[n] for n in left_out]),
-            ARG_INCLUDE_BINARY_IMPORT_PARENTS, ', '.join(sorted(left_out))))
+            ', '.join(sorted(left_out)), ARG_INCLUDE_BINARY_IMPORT_PARENTS))
 
 
 def generate_rosinstall(distro_name, names,
@@ -388,6 +392,8 @@ def generate_rosinstall(distro_name, names,
 
     # the walks stop at the packages the distribution uses as binaries (REP 159 binary_import)
     parent_packages = {}
+    # the excluded packages the walked packages depend on
+    reached = set([])
     # extend the names with recursive dependencies
     if deps or deps_up_to:
         # add dry dependencies
@@ -415,11 +421,8 @@ def generate_rosinstall(distro_name, names,
             excludes = exclude_names.wet_package_names | deps_up_to_names.wet_package_names | set(unreleased_package_names)
             if not include_binary_import_parents:
                 parent_packages = get_binary_import_parent_packages(wet_distro)
-            reached = set([])
             result.wet_package_names |= get_recursive_dependencies_of_wet(wet_distro, result.wet_package_names, excludes=excludes | set(parent_packages),
                     limit_depth=deps_depth, source=upstream_source_version, reached_excludes=reached)
-            if parent_packages:
-                _log_binary_import_parent_dependencies(distro_name, result.wet_package_names, parent_packages, reached)
             logger.debug('Wet packages including dependencies: %s' % ', '.join(sorted(result.wet_package_names)))
 
     # intersect result with recursive dependencies on
@@ -428,14 +431,18 @@ def generate_rosinstall(distro_name, names,
         if deps_up_to_names.wet_package_names:
             wet_distro = get_wet_distro(distro_name)
             # wet depends on do not include the names since they are excluded to stop recursion asap
-            # it crosses the packages used as binaries to reach the packages which depend on them, but leaves them out
+            # it crosses the packages used as binaries to reach the packages which depend on them
             wet_package_names = get_recursive_dependencies_on_of_wet(wet_distro, deps_up_to_names.wet_package_names, excludes=names.wet_package_names,
-                    limit=result.wet_package_names | set(parent_packages), source=upstream_source_version) - set(parent_packages)
+                    limit=result.wet_package_names | set(parent_packages), source=upstream_source_version)
+            # but leaves them out, and only reports the ones on the way to the targets
+            reached &= wet_package_names
+            wet_package_names -= set(parent_packages)
             # keep all names which are already in the result set
             wet_package_names |= result.wet_package_names & names.wet_package_names
             result.wet_package_names = wet_package_names
         else:
             result.wet_package_names.clear()
+            reached.clear()
         logger.debug('Wet packages after intersection: %s' % ', '.join(sorted(result.wet_package_names)))
 
         # intersect with dry dependencies on
@@ -450,6 +457,10 @@ def generate_rosinstall(distro_name, names,
         else:
             result.dry_stack_names.clear()
         logger.debug('Dry stacks after intersection: %s' % ', '.join(sorted(result.dry_stack_names)))
+
+    if parent_packages:
+        left_out = (reached & set(parent_packages)) - names.wet_package_names - exclude_names.wet_package_names
+        _log_binary_import_parent_dependencies(distro_name, result.wet_package_names, parent_packages, left_out)
 
     # exclude passed in names
     if deps_only:
