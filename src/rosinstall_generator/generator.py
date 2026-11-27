@@ -265,9 +265,10 @@ def _without_binary_import_parent_repositories(distro_name, repo_names):
 def _log_binary_import_parent_dependencies(distro_name, package_names, parent_packages, reached):
     named = set(package_names) & set(parent_packages)
     if named:
-        logger.info('The named packages that %s are kept, without their dependencies: %s' % (
+        # with '--deps-only' the named packages are not kept either
+        logger.info("Not adding the dependencies of the named packages that %s: %s. Use '%s' to add them." % (
             _taken_from_binary_import_parents(distro_name, [parent_packages[n] for n in named]),
-            ', '.join(sorted(named))))
+            ', '.join(sorted(named)), ARG_INCLUDE_BINARY_IMPORT_PARENTS))
     left_out = set(reached) & set(parent_packages)
     if left_out:
         logger.info("The selected packages depend on %d packages that %s. They are left out: install them as binaries, or use '%s'. %s" % (

@@ -200,7 +200,21 @@ def test_named_parent_package_keeps_no_dependencies(use_distro, caplog):
     with caplog.at_level(logging.INFO, logger='rosinstall_generator'):
         data = generate_rosinstall('bin_child', ['base_msgs'], deps=True)
     assert _names(data) == {'base_msgs'}
-    assert 'without their dependencies: base_msgs' in caplog.text
+    assert 'Not adding the dependencies of the named packages' in caplog.text
+    assert 'base_msgs' in caplog.text
+
+
+@requires_rep159
+def test_deps_only_of_named_parent_package(use_distro, caplog):
+    """The dependencies of base_msgs are left out, so nothing is left."""
+    use_distro('bin_child')
+    with caplog.at_level(logging.INFO, logger='rosinstall_generator'):
+        data = generate_rosinstall(
+            'bin_child', ['base_msgs'], deps=True, deps_only=True)
+    assert _names(data) == set()
+    assert 'kept' not in caplog.text
+    assert 'Not adding the dependencies of the named packages' in caplog.text
+    assert '--include-binary-import-parents' in caplog.text
 
 
 @requires_rep159
