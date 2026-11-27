@@ -47,7 +47,6 @@ from rosinstall_generator.distro import get_distro as _get_wet_distro
 from rosinstall_generator.distro import generate_rosinstall as generate_wet_rosinstall
 from rosinstall_generator.distro import get_binary_import_parent_packages
 from rosinstall_generator.distro import get_binary_import_parent_repositories
-from rosinstall_generator.distro import get_direct_dependencies
 from rosinstall_generator.distro import get_recursive_dependencies as get_recursive_dependencies_of_wet
 from rosinstall_generator.distro import get_recursive_dependencies_on as get_recursive_dependencies_on_of_wet
 from rosinstall_generator.distro import get_package_names
@@ -263,14 +262,13 @@ def _without_binary_import_parent_repositories(distro_name, repo_names):
     return set(repo_names) - left_out
 
 
-def _log_binary_import_parent_dependencies(distro_name, distro, package_names, parent_packages, source):
+def _log_binary_import_parent_dependencies(distro_name, package_names, parent_packages, reached):
     named = set(package_names) & set(parent_packages)
     if named:
         logger.info('The named packages that %s are kept, without their dependencies: %s' % (
             _taken_from_binary_import_parents(distro_name, [parent_packages[n] for n in named]),
             ', '.join(sorted(named))))
-    own_names = set(package_names) - set(parent_packages)
-    left_out = get_direct_dependencies(distro, own_names, source=source) & set(parent_packages)
+    left_out = set(reached) & set(parent_packages)
     if left_out:
         logger.info("The selected packages depend on %d packages that %s. They are left out: install them as binaries, or use '%s'. %s" % (
             len(left_out),
@@ -414,10 +412,11 @@ def generate_rosinstall(distro_name, names,
             excludes = exclude_names.wet_package_names | deps_up_to_names.wet_package_names | set(unreleased_package_names)
             # the walk stops at the packages of binary_import parents (REP 159)
             parent_packages = {} if include_binary_import_parents else get_binary_import_parent_packages(wet_distro)
+            reached = set([])
             result.wet_package_names |= get_recursive_dependencies_of_wet(wet_distro, result.wet_package_names, excludes=excludes | set(parent_packages),
-                    limit_depth=deps_depth, source=upstream_source_version)
+                    limit_depth=deps_depth, source=upstream_source_version, reached_excludes=reached)
             if parent_packages:
-                _log_binary_import_parent_dependencies(distro_name, wet_distro, result.wet_package_names, parent_packages, upstream_source_version)
+                _log_binary_import_parent_dependencies(distro_name, result.wet_package_names, parent_packages, reached)
             logger.debug('Wet packages including dependencies: %s' % ', '.join(sorted(result.wet_package_names)))
 
     # intersect result with recursive dependencies on

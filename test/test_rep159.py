@@ -61,16 +61,23 @@ PACKAGES = {
 }
 PARENT_PACKAGES = ['base_core', 'base_msgs']
 CHILD_PACKAGES = ['child_app', 'child_lib']
+# released without a version, as rosdistro does for a release that fails
+UNRELEASED_PACKAGES = {
+    'child_wip': ['child_lib', 'base_core'],
+}
 
 
-def _release(name):
-    return [
+def _release(name, version='1.0.0-1'):
+    lines = [
         '  %s:' % name,
         '    release:',
         '      tags:',
         '        release: release/base/{package}/{version}',
         '      url: https://example.com/%s-release.git' % name,
-        '      version: 1.0.0-1',
+    ]
+    if version:
+        lines.append('      version: %s' % version)
+    return lines + [
         '    source:',
         '      type: git',
         '      url: https://example.com/%s.git' % name,
@@ -78,7 +85,7 @@ def _release(name):
     ]
 
 
-def _distribution(names, extends=None):
+def _distribution(names, extends=None, unreleased_names=()):
     lines = ['%YAML 1.1', '---']
     if extends:
         lines += [
@@ -89,12 +96,16 @@ def _distribution(names, extends=None):
     lines.append('repositories:')
     for name in names:
         lines += _release(name)
+    for name in unreleased_names:
+        lines += _release(name, version=None)
     lines += ['type: distribution', 'version: %d' % (3 if extends else 2)]
     return '\n'.join(lines) + '\n'
 
 
 def _package_xml(name):
-    depends = ''.join('  <depend>%s</depend>\n' % d for d in PACKAGES[name])
+    depends = ''.join(
+        '  <depend>%s</depend>\n' % d
+        for d in dict(PACKAGES, **UNRELEASED_PACKAGES)[name])
     return (
         '<?xml version="1.0"?>\n'
         '<package format="2">\n'
@@ -112,7 +123,8 @@ def index_url(tmp_path_factory):
     path = tmp_path_factory.mktemp('rep159_index')
     distributions = {
         'base': _distribution(PARENT_PACKAGES),
-        'bin_child': _distribution(CHILD_PACKAGES, 'binary_import'),
+        'bin_child': _distribution(
+            CHILD_PACKAGES, 'binary_import', UNRELEASED_PACKAGES),
         'src_child': _distribution(CHILD_PACKAGES, 'source_rebuild'),
     }
     index = ['%YAML 1.1', '---', 'distributions:']
@@ -189,6 +201,31 @@ def test_named_parent_package_keeps_no_dependencies(use_distro, caplog):
         data = generate_rosinstall('bin_child', ['base_msgs'], deps=True)
     assert _names(data) == {'base_msgs'}
     assert 'without their dependencies: base_msgs' in caplog.text
+
+
+@requires_rep159
+def test_deps_only_from_path_with_unreleased_package(use_distro, tmp_path):
+    """A workspace package without a released version is not walked."""
+    for name in ('child_app', 'child_wip'):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / 'package.xml').write_text(_package_xml(name))
+    use_distro('bin_child')
+    data = generate_rosinstall(
+        'bin_child', [], from_paths=[str(tmp_path)], deps=True,
+        deps_only=True)
+    assert _names(data) == {'child_lib'}
+
+
+@requires_rep159
+def test_deps_depth_logs_only_the_walked_dependencies(use_distro, caplog):
+    """child_lib is at the depth limit: its dependencies are not walked."""
+    use_distro('bin_child')
+    with caplog.at_level(logging.INFO, logger='rosinstall_generator'):
+        data = generate_rosinstall(
+            'bin_child', ['child_app'], deps=True, deps_depth=1)
+    assert _names(data) == {'child_app', 'child_lib'}
+    assert 'base_core' in caplog.text
+    assert 'base_msgs' not in caplog.text
 
 
 @requires_rep159

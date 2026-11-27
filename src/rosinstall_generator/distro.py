@@ -110,32 +110,28 @@ class CustomLogger(object):
 DEPEND_TYPES = ['buildtool', 'buildtool_export', 'build', 'build_export', 'run', 'test']
 
 
-def get_direct_dependencies(distro, package_names, source=False):
-    """Return the names of the packages the given packages depend on directly."""
-    if source and distro.source_packages:
-        walker = SourceDependencyWalker(distro)
-    else:
-        walker = DependencyWalker(distro)
-    dependencies = set([])
-    # redirect all stderr output to logger
-    stderr = sys.stderr
-    sys.stderr = CustomLogger()
-    try:
-        for pkg_name in package_names:
-            for depend_type in DEPEND_TYPES:
-                dependencies |= walker.get_depends(pkg_name, depend_type)
-    finally:
-        sys.stderr = stderr
-    return dependencies
+def get_recursive_dependencies(distro, package_names, excludes=None, limit_depth=None, source=False, reached_excludes=None):
+    """
+    Return the packages the given packages depend on recursively.
 
-
-def get_recursive_dependencies(distro, package_names, excludes=None, limit_depth=None, source=False):
+    :param reached_excludes: if a set is given, the excluded names that a
+      walked package depends on directly are added to it
+    """
     excludes = set(excludes or [])
     dependencies = set([])
     if source and distro.source_packages:
         walker = SourceDependencyWalker(distro)
     else:
         walker = DependencyWalker(distro)
+    if reached_excludes is not None:
+        # the walker calls get_depends for each package it walks
+        get_depends = walker.get_depends
+
+        def get_depends_recording_excludes(pkg_name, depend_type, ros_packages_only=False):
+            depends = get_depends(pkg_name, depend_type, ros_packages_only=ros_packages_only)
+            reached_excludes.update(depends & excludes)
+            return depends
+        walker.get_depends = get_depends_recording_excludes
     # redirect all stderr output to logger
     stderr = sys.stderr
     sys.stderr = CustomLogger()
