@@ -59,11 +59,11 @@ def main(argv=sys.argv[1:]):
     parser.add_argument('--rosdistro', required=distro_name is None, default=distro_name,
         help='The ROS distro (default: environment variable ROS_DISTRO if defined)')
     parser.add_argument('package_names', nargs='*', metavar='pkgname',
-        help="catkin package names, rosbuild stack names or variant names. Use '%s' to specify all packages available in the current environment. Use '%s' to specify all release packages (only usable as a single argument)." % (ARG_CURRENT_ENVIRONMENT, ARG_ALL_PACKAGES))
+        help="catkin package names, rosbuild stack names or variant names. Use '%s' to specify all packages available in the current environment. Use '%s' to specify all release packages (only usable as a single argument), except the ones a REP 159 distribution uses as binaries (see '--include-binary-import-parents')." % (ARG_CURRENT_ENVIRONMENT, ARG_ALL_PACKAGES))
     parser.add_argument('--from-path', type=_existing_directory, nargs='*',
         help="Add a set of catkin packages found recursively under the given path as if they would have been passed as 'package_names'.")
     parser.add_argument('--repos', nargs='*', metavar='reponame',
-        help="Repository names containing catkin packages. Use '%s' to specify all release packages (only usable as a single argument)." % ARG_ALL_PACKAGES)
+        help="Repository names containing catkin packages. Use '%s' to specify all release packages (only usable as a single argument), except the ones a REP 159 distribution uses as binaries (see '--include-binary-import-parents')." % ARG_ALL_PACKAGES)
 
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--upstream', action='store_true', default=False,
@@ -99,7 +99,7 @@ def main(argv=sys.argv[1:]):
         help='Exclude a set of catkin packages found recursively under the given path (also skips further recursive dependencies).')
 
     parser.add_argument('--include-binary-import-parents', action='store_true', default=False,
-        help="For a distribution that extends others (REP 159): also select the packages it takes from its 'binary_import' parents. By default the recursive dependencies, '%s' and '--repos %s' leave them out, since they are installed as binaries." % (ARG_ALL_PACKAGES, ARG_ALL_PACKAGES))
+        help="REP 159: when the distribution extends others with 'binary_import', also select the packages it uses as binaries from them. By default '--deps', '--deps-up-to', '%s' and '--repos %s' leave those packages out, since they are meant to be installed as binaries; a package named explicitly is kept, without its dependencies." % (ARG_ALL_PACKAGES, ARG_ALL_PACKAGES))
 
     parser.add_argument('--flat', action='store_true', default=False,
         help='Use a flat folder structure without a parent folder names after the repository containing the catkin packages')
