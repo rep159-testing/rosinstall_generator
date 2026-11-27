@@ -229,6 +229,15 @@ def test_deps_depth_logs_only_the_walked_dependencies(use_distro, caplog):
 
 
 @requires_rep159
+def test_deps_up_to_keeps_own_packages_behind_parent_packages(use_distro):
+    """child_lib depends on base_core only through base_msgs."""
+    use_distro('bin_child')
+    data = generate_rosinstall(
+        'bin_child', ['child_app'], deps_up_to=['base_core'], wet_only=True)
+    assert _names(data) == {'child_app', 'child_lib'}
+
+
+@requires_rep159
 def test_all_selects_own_packages(use_distro):
     use_distro('bin_child')
     assert _names(generate_rosinstall('bin_child', ['ALL'])) == \

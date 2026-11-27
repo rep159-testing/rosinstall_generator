@@ -385,6 +385,8 @@ def generate_rosinstall(distro_name, names,
     if result.dry_stack_names:
         logger.debug('Dry stacks: %s' % ', '.join(sorted(result.dry_stack_names)))
 
+    # the packages of binary_import parents (REP 159) the walks stop at
+    parent_packages = {}
     # extend the names with recursive dependencies
     if deps or deps_up_to:
         # add dry dependencies
@@ -410,8 +412,8 @@ def generate_rosinstall(distro_name, names,
             wet_distro = get_wet_distro(distro_name)
             _, unreleased_package_names = get_package_names(wet_distro)
             excludes = exclude_names.wet_package_names | deps_up_to_names.wet_package_names | set(unreleased_package_names)
-            # the walk stops at the packages of binary_import parents (REP 159)
-            parent_packages = {} if include_binary_import_parents else get_binary_import_parent_packages(wet_distro)
+            if not include_binary_import_parents:
+                parent_packages = get_binary_import_parent_packages(wet_distro)
             reached = set([])
             result.wet_package_names |= get_recursive_dependencies_of_wet(wet_distro, result.wet_package_names, excludes=excludes | set(parent_packages),
                     limit_depth=deps_depth, source=upstream_source_version, reached_excludes=reached)
@@ -425,8 +427,9 @@ def generate_rosinstall(distro_name, names,
         if deps_up_to_names.wet_package_names:
             wet_distro = get_wet_distro(distro_name)
             # wet depends on do not include the names since they are excluded to stop recursion asap
+            # the packages of binary_import parents lead to the packages which depend on them, but are left out
             wet_package_names = get_recursive_dependencies_on_of_wet(wet_distro, deps_up_to_names.wet_package_names, excludes=names.wet_package_names,
-                    limit=result.wet_package_names, source=upstream_source_version)
+                    limit=result.wet_package_names | set(parent_packages), source=upstream_source_version) - set(parent_packages)
             # keep all names which are already in the result set
             wet_package_names |= result.wet_package_names & names.wet_package_names
             result.wet_package_names = wet_package_names
