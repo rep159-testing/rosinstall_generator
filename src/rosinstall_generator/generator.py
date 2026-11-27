@@ -269,8 +269,9 @@ def _without_binary_import_parent_repositories(distro_name, repo_names):
 def _log_binary_import_parent_dependencies(distro_name, package_names, parent_packages, left_out):
     named = set(package_names) & set(parent_packages)
     if named:
+        # less than was asked for: also shown when the caller did not set up logging
         # with '--deps-only' the named packages are not kept either
-        logger.info("Not adding the dependencies of the named %s that %s: %s. Use '%s' to add them." % (
+        logger.warning("Not adding the dependencies of the named %s that %s: %s. Use '%s' to add them." % (
             'package' if len(named) == 1 else 'packages',
             _taken_from_binary_import_parents(distro_name, [parent_packages[n] for n in named]),
             ', '.join(sorted(named)), ARG_INCLUDE_BINARY_IMPORT_PARENTS))
