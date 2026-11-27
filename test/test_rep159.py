@@ -43,6 +43,7 @@ import pytest
 from rosdistro import get_distribution_file, get_index
 from rosdistro.distribution import Distribution
 from rosdistro.distribution_file import DistributionFile
+from rosdistro.source_repository_cache import SourceRepositoryCache
 
 from rosinstall_generator import generator
 from rosinstall_generator.cli import main
@@ -53,14 +54,24 @@ requires_rep159 = pytest.mark.skipif(
     not hasattr(DistributionFile, 'merge_extends'),
     reason='needs the REP 159 rosdistro (distribution format 3 with extends)')
 
-# package (one per repository) -> its dependencies
+# released package -> its dependencies
 PACKAGES = {
     'base_core': [],
     'base_msgs': ['base_core'],
-    'child_lib': ['base_msgs'],
-    'child_app': ['child_lib', 'base_core'],
+    'base_srvs': [],
+    'child_lib': ['base_msgs', 'base_srvs'],
+    'child_app': ['child_lib', 'base_core', 'base_tools'],
 }
-PARENT_PACKAGES = ['base_core', 'base_msgs']
+# repository -> its released packages, if not only the one of its name
+REPOSITORY_PACKAGES = {
+    'base_interfaces': ['base_msgs', 'base_srvs'],
+}
+# repository -> the packages only in its source
+SOURCE_ONLY_PACKAGES = {
+    'base_interfaces': ['base_tools'],
+}
+PARENT_REPOSITORIES = ['base_core', 'base_interfaces']
+PARENT_PACKAGES = ['base_core', 'base_msgs', 'base_srvs']
 CHILD_PACKAGES = ['child_app', 'child_lib']
 # released without a version, as rosdistro does for a release that fails
 UNRELEASED_PACKAGES = {
@@ -73,7 +84,8 @@ MID_PACKAGES = {
 TOP_PACKAGES = {
     'top_app': ['mid_lib', 'base_core'],
 }
-DEPENDS = dict(PACKAGES, **UNRELEASED_PACKAGES)
+DEPENDS = dict(PACKAGES, base_tools=[])
+DEPENDS.update(UNRELEASED_PACKAGES)
 DEPENDS.update(MID_PACKAGES)
 DEPENDS.update(TOP_PACKAGES)
 
@@ -82,6 +94,10 @@ def _release(name, version='1.0.0-1'):
     lines = [
         '  %s:' % name,
         '    release:',
+    ]
+    if name in REPOSITORY_PACKAGES:
+        lines.append('      packages: [%s]' % ', '.join(REPOSITORY_PACKAGES[name]))
+    lines += [
         '      tags:',
         '        release: release/base/{package}/{version}',
         '      url: https://example.com/%s-release.git' % name,
@@ -96,7 +112,7 @@ def _release(name, version='1.0.0-1'):
     ]
 
 
-def _distribution(names, extends=None, unreleased_names=(), parent='base'):
+def _distribution(repo_names, extends=None, unreleased_names=(), parent='base'):
     lines = ['%YAML 1.1', '---']
     if extends:
         lines += [
@@ -105,7 +121,7 @@ def _distribution(names, extends=None, unreleased_names=(), parent='base'):
             '  extension_method: %s' % extends,
         ]
     lines.append('repositories:')
-    for name in names:
+    for name in repo_names:
         lines += _release(name)
     for name in unreleased_names:
         lines += _release(name, version=None)
@@ -127,11 +143,20 @@ def _package_xml(name):
         '</package>\n') % (name, name, depends)
 
 
+def _source_manifest_provider(source_repo):
+    repo_name = source_repo.url.rsplit('/', 1)[1][:-len('.git')]
+    data = {'_ref': 'main'}
+    for name in REPOSITORY_PACKAGES.get(repo_name, [repo_name]) + \
+            SOURCE_ONLY_PACKAGES.get(repo_name, []):
+        data[name] = (name, _package_xml(name))
+    return SourceRepositoryCache(data)
+
+
 @pytest.fixture(scope='module')
 def index_url(tmp_path_factory):
     path = tmp_path_factory.mktemp('rep159_index')
     distributions = {
-        'base': _distribution(PARENT_PACKAGES),
+        'base': _distribution(PARENT_REPOSITORIES),
         'bin_child': _distribution(
             CHILD_PACKAGES, 'binary_import', UNRELEASED_PACKAGES),
         'src_child': _distribution(CHILD_PACKAGES, 'source_rebuild'),
@@ -157,17 +182,26 @@ def index_url(tmp_path_factory):
 @pytest.fixture
 def use_distro(index_url, monkeypatch):
     """Make the generator use one distribution of the test index."""
-    def use(name):
+    def use(name, source=False):
         dist_file = get_distribution_file(get_index(index_url), name)
         distro = Distribution(
             dist_file,
-            manifest_providers=[lambda _dist, _repo, pkg: _package_xml(pkg)])
+            manifest_providers=[lambda _dist, _repo, pkg: _package_xml(pkg)],
+            source_manifest_providers=[_source_manifest_provider])
+        if source:
+            # load the source packages, as the distribution cache does
+            for repo_name, repo in distro.repositories.items():
+                if repo.source_repository:
+                    distro.get_source_repo_package_xmls(repo_name)
         monkeypatch.setattr(generator, '_wet_distro', distro)
     return use
 
 
 def _names(rosinstall_data):
-    return {list(entry.values())[0]['local-name'] for entry in rosinstall_data}
+    """Return the package names: the last part of each local-name."""
+    return {
+        list(entry.values())[0]['local-name'].split('/')[-1]
+        for entry in rosinstall_data}
 
 
 def test_parent_distribution_is_unchanged(use_distro):
@@ -176,10 +210,47 @@ def test_parent_distribution_is_unchanged(use_distro):
     assert _names(data) == {'base_msgs', 'base_core'}
 
 
+def test_parent_distribution_all_is_unchanged(use_distro, caplog):
+    """Without binary_import parents, 'ALL' and '--repos ALL' select all."""
+    use_distro('base')
+    with caplog.at_level(logging.INFO, logger='rosinstall_generator'):
+        assert _names(generate_rosinstall('base', ['ALL'])) == \
+            set(PARENT_PACKAGES)
+        assert _names(generate_rosinstall('base', [], repo_names=['ALL'])) == \
+            set(PARENT_PACKAGES)
+    assert caplog.text == ''
+
+
 @requires_rep159
 def test_deps_stop_at_binary_import_parent(use_distro):
     use_distro('bin_child')
     data = generate_rosinstall('bin_child', ['child_app'], deps=True)
+    assert _names(data) == {'child_app', 'child_lib'}
+
+
+@requires_rep159
+def test_deps_only_stop_at_binary_import_parent(use_distro):
+    use_distro('bin_child')
+    data = generate_rosinstall(
+        'bin_child', ['child_app'], deps=True, deps_only=True)
+    assert _names(data) == {'child_lib'}
+
+
+@requires_rep159
+def test_deps_stop_at_binary_import_parent_and_excludes(use_distro):
+    use_distro('bin_child')
+    data = generate_rosinstall(
+        'bin_child', ['child_app'], deps=True, excludes=['child_lib'])
+    assert _names(data) == {'child_app'}
+
+
+@requires_rep159
+def test_upstream_development_deps_stop_at_parent_source_packages(
+        use_distro):
+    """base_tools is only in the source of a binary_import repository."""
+    use_distro('bin_child', source=True)
+    data = generate_rosinstall(
+        'bin_child', ['child_app'], deps=True, upstream_source_version=True)
     assert _names(data) == {'child_app', 'child_lib'}
 
 
@@ -281,6 +352,23 @@ def test_repos_all_selects_own_repositories(use_distro):
 
 
 @requires_rep159
+def test_repos_all_includes_binary_import_parents_on_request(use_distro):
+    use_distro('bin_child')
+    data = generate_rosinstall(
+        'bin_child', [], repo_names=['ALL'],
+        include_binary_import_parents=True)
+    assert _names(data) == set(PACKAGES)
+
+
+@requires_rep159
+def test_named_parent_repository_is_kept(use_distro):
+    use_distro('bin_child')
+    data = generate_rosinstall(
+        'bin_child', [], repo_names=['base_interfaces'], deps=True)
+    assert _names(data) == {'base_msgs', 'base_srvs'}
+
+
+@requires_rep159
 def test_all_of_source_rebuild_child_keeps_parent_packages(use_distro):
     use_distro('src_child')
     assert _names(generate_rosinstall('src_child', ['ALL'])) == set(PACKAGES)
@@ -355,7 +443,8 @@ def test_binary_import_packages_map_to_their_releasing_distribution(
     """top takes the packages of base through mid: base releases them."""
     distro = Distribution(get_distribution_file(get_index(index_url), 'top'))
     assert get_binary_import_parent_packages(distro) == {
-        'mid_lib': 'mid', 'base_core': 'base', 'base_msgs': 'base'}
+        'mid_lib': 'mid', 'base_core': 'base', 'base_msgs': 'base',
+        'base_srvs': 'base'}
 
 
 @requires_rep159
@@ -375,7 +464,8 @@ def test_cli_option(use_distro, capsys):
             '--format', 'repos']
     assert main(args) == 0
     out = capsys.readouterr().out
-    assert 'child_lib' in out and 'base_core' not in out
+    assert 'child_lib' in out
+    assert 'base_core' not in out and 'base_msgs' not in out
 
     assert main(args + ['--include-binary-import-parents']) == 0
     out = capsys.readouterr().out
