@@ -236,7 +236,7 @@ def get_dry_distro(distro_name):
 
 
 def _taken_from_binary_import_parents(distro_name, origins):
-    return "'%s' takes as binaries from its binary_import parents (%s)" % (
+    return "'%s' uses as binaries released by %s (REP 159 binary_import)" % (
         distro_name, ', '.join(sorted(set(origins))))
 
 
@@ -386,7 +386,7 @@ def generate_rosinstall(distro_name, names,
     if result.dry_stack_names:
         logger.debug('Dry stacks: %s' % ', '.join(sorted(result.dry_stack_names)))
 
-    # the packages of binary_import parents (REP 159) the walks stop at
+    # the walks stop at the packages the distribution uses as binaries (REP 159 binary_import)
     parent_packages = {}
     # extend the names with recursive dependencies
     if deps or deps_up_to:
@@ -428,7 +428,7 @@ def generate_rosinstall(distro_name, names,
         if deps_up_to_names.wet_package_names:
             wet_distro = get_wet_distro(distro_name)
             # wet depends on do not include the names since they are excluded to stop recursion asap
-            # the packages of binary_import parents lead to the packages which depend on them, but are left out
+            # it crosses the packages used as binaries to reach the packages which depend on them, but leaves them out
             wet_package_names = get_recursive_dependencies_on_of_wet(wet_distro, deps_up_to_names.wet_package_names, excludes=names.wet_package_names,
                     limit=result.wet_package_names | set(parent_packages), source=upstream_source_version) - set(parent_packages)
             # keep all names which are already in the result set

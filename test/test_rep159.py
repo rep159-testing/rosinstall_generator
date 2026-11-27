@@ -46,6 +46,7 @@ from rosdistro.distribution_file import DistributionFile
 
 from rosinstall_generator import generator
 from rosinstall_generator.cli import main
+from rosinstall_generator.distro import get_binary_import_parent_packages
 from rosinstall_generator.generator import generate_rosinstall
 
 requires_rep159 = pytest.mark.skipif(
@@ -65,6 +66,16 @@ CHILD_PACKAGES = ['child_app', 'child_lib']
 UNRELEASED_PACKAGES = {
     'child_wip': ['child_lib', 'base_core'],
 }
+# 'mid' binary_imports 'base', 'top' binary_imports 'mid'
+MID_PACKAGES = {
+    'mid_lib': ['base_msgs'],
+}
+TOP_PACKAGES = {
+    'top_app': ['mid_lib', 'base_core'],
+}
+DEPENDS = dict(PACKAGES, **UNRELEASED_PACKAGES)
+DEPENDS.update(MID_PACKAGES)
+DEPENDS.update(TOP_PACKAGES)
 
 
 def _release(name, version='1.0.0-1'):
@@ -85,12 +96,12 @@ def _release(name, version='1.0.0-1'):
     ]
 
 
-def _distribution(names, extends=None, unreleased_names=()):
+def _distribution(names, extends=None, unreleased_names=(), parent='base'):
     lines = ['%YAML 1.1', '---']
     if extends:
         lines += [
             'extends:',
-            '- distro_name: base',
+            '- distro_name: %s' % parent,
             '  extension_method: %s' % extends,
         ]
     lines.append('repositories:')
@@ -103,9 +114,7 @@ def _distribution(names, extends=None, unreleased_names=()):
 
 
 def _package_xml(name):
-    depends = ''.join(
-        '  <depend>%s</depend>\n' % d
-        for d in dict(PACKAGES, **UNRELEASED_PACKAGES)[name])
+    depends = ''.join('  <depend>%s</depend>\n' % d for d in DEPENDS[name])
     return (
         '<?xml version="1.0"?>\n'
         '<package format="2">\n'
@@ -126,6 +135,9 @@ def index_url(tmp_path_factory):
         'bin_child': _distribution(
             CHILD_PACKAGES, 'binary_import', UNRELEASED_PACKAGES),
         'src_child': _distribution(CHILD_PACKAGES, 'source_rebuild'),
+        'mid': _distribution(list(MID_PACKAGES), 'binary_import'),
+        'top': _distribution(
+            list(TOP_PACKAGES), 'binary_import', parent='mid'),
     }
     index = ['%YAML 1.1', '---', 'distributions:']
     for name, content in distributions.items():
@@ -279,10 +291,28 @@ def test_logs_the_parent_packages_left_out(use_distro, caplog):
     use_distro('bin_child')
     with caplog.at_level(logging.INFO, logger='rosinstall_generator'):
         generate_rosinstall('bin_child', ['child_app'], deps=True)
-    assert "'bin_child'" in caplog.text
-    assert 'binary_import parents (base)' in caplog.text
+    assert "'bin_child' uses as binaries released by base" in caplog.text
     assert 'base_core, base_msgs' in caplog.text
     assert '--include-binary-import-parents' in caplog.text
+
+
+@requires_rep159
+def test_binary_import_packages_map_to_their_releasing_distribution(
+        index_url):
+    """top takes the packages of base through mid: base releases them."""
+    distro = Distribution(get_distribution_file(get_index(index_url), 'top'))
+    assert get_binary_import_parent_packages(distro) == {
+        'mid_lib': 'mid', 'base_core': 'base', 'base_msgs': 'base'}
+
+
+@requires_rep159
+def test_logs_the_distributions_releasing_the_binaries(use_distro, caplog):
+    use_distro('top')
+    with caplog.at_level(logging.INFO, logger='rosinstall_generator'):
+        data = generate_rosinstall('top', ['top_app'], deps=True)
+    assert _names(data) == {'top_app'}
+    assert "'top' uses as binaries released by base, mid" in caplog.text
+    assert 'parents (' not in caplog.text
 
 
 @requires_rep159

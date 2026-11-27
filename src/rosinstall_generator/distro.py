@@ -61,16 +61,23 @@ def get_package_names(distro):
 
 def get_binary_import_parent_repositories(distro):
     """
-    Return the repositories a distribution takes from its binary_import parents.
+    Return the repositories a distribution takes as binaries from others.
 
-    A REP 159 distribution (format 3) has its parents merged into it, and
-    rosdistro records in ``origin_distro`` the distribution that releases each
-    repository: the distribution itself for its own repositories and for those
-    of a ``source_rebuild`` parent, the parent for those of a
-    ``binary_import`` parent. The packages of the latter are installed as
-    binaries, not built from source. Without REP 159 the result is empty.
+    REP 159 lets a distribution (format 3) extend parent distributions.
+    rosdistro merges the repositories of the parents into it and sets
+    ``origin_distro`` on each to the distribution that releases it: the
+    distribution itself for its own repositories and for those it takes
+    through a ``source_rebuild`` parent (it rebuilds them), and for those it
+    takes through a ``binary_import`` parent, the distribution that released
+    them there: the parent, or an ancestor the parent binary_imports in turn.
+    The packages of the latter are meant to be installed as binaries, not
+    built from source.
 
-    :returns: a dict mapping the repository names to their distribution
+    The result is empty for a distribution without ``binary_import`` parents,
+    and with a rosdistro without REP 159 support (no ``origin_distro``).
+
+    :returns: a dict mapping each such repository name to its
+      ``origin_distro``
     """
     repos = {}
     for repo_name, repo in distro.repositories.items():
@@ -82,9 +89,13 @@ def get_binary_import_parent_repositories(distro):
 
 def get_binary_import_parent_packages(distro):
     """
-    Return the packages a distribution takes from its binary_import parents.
+    Return the packages a distribution takes as binaries from others.
 
-    :returns: a dict mapping the package names to their distribution
+    These are the release and source packages of the repositories returned by
+    get_binary_import_parent_repositories().
+
+    :returns: a dict mapping each such package name to the ``origin_distro``
+      of its repository
     """
     repos = get_binary_import_parent_repositories(distro)
     packages = {}
