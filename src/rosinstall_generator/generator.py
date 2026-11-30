@@ -47,6 +47,8 @@ from rosinstall_generator.distro import get_distro as _get_wet_distro
 from rosinstall_generator.distro import generate_rosinstall as generate_wet_rosinstall
 from rosinstall_generator.distro import get_binary_import_parent_packages
 from rosinstall_generator.distro import get_binary_import_parent_repositories
+from rosinstall_generator.distro import get_parent_repositories
+from rosinstall_generator.distro import get_upstream_development_packages
 from rosinstall_generator.distro import get_recursive_dependencies as get_recursive_dependencies_of_wet
 from rosinstall_generator.distro import get_recursive_dependencies_on as get_recursive_dependencies_on_of_wet
 from rosinstall_generator.distro import get_package_names
@@ -94,13 +96,17 @@ def _get_packages_for_repos(distro_name, repo_names, source=False):
     package_names = set([])
     unreleased_repo_names = set([])
     wet_distro = get_wet_distro(distro_name)
+    # REP 159: the repositories taken from the distributions it extends are
+    # taken at their release
+    parent_repos = get_parent_repositories(wet_distro) if source else {}
     for repo_name in repo_names:
-        if source:
+        use_source = source and repo_name not in parent_repos
+        if use_source:
             if not wet_distro.repositories[repo_name].source_repository:
                 continue
             # Returns a mapping of package names to package XML strings in particular repo.
             source_package_xmls = wet_distro.get_source_repo_package_xmls(repo_name)
-        if source and source_package_xmls:
+        if use_source and source_package_xmls:
             package_names.update(source_package_xmls.keys())
         else:
             release_repo = wet_distro.repositories[repo_name].release_repository
@@ -121,7 +127,7 @@ def _classify_names(distro_name, names, source=False):
     # identify wet packages
     if unknown_names:
         wet_distro = get_wet_distro(distro_name)
-        packages = wet_distro.source_packages if source and wet_distro.source_packages else wet_distro.release_packages
+        packages = get_upstream_development_packages(wet_distro) if source and wet_distro.source_packages else wet_distro.release_packages
         for name in unknown_names:
             if name in packages:
                 wet_package_names.add(name)
@@ -490,9 +496,11 @@ def generate_rosinstall(distro_name, names,
         if upstream_version_tag or upstream_source_version:
             # determine repositories based on package names and passed in repository names
             repos = {}
+            if upstream_source_version and wet_distro.source_packages:
+                development_packages = get_upstream_development_packages(wet_distro)
             for pkg_name in result.wet_package_names:
                 if upstream_source_version and wet_distro.source_packages:
-                    pkg = wet_distro.source_packages[pkg_name]
+                    pkg = development_packages[pkg_name]
                     repos[pkg.repository_name] = wet_distro.repositories[pkg.repository_name]
                 else:
                     pkg = wet_distro.release_packages[pkg_name]

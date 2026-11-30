@@ -106,6 +106,82 @@ def get_binary_import_parent_packages(distro):
     return packages
 
 
+def get_parent_repositories(distro):
+    """
+    Return the repositories a distribution takes from the ones it extends.
+
+    REP 159: rosdistro sets ``extension_method`` on each repository it merges
+    in from a parent distribution, ``source_rebuild`` or ``binary_import``,
+    and leaves it unset on the distribution's own repositories, including
+    the ones it lists itself over a parent's.
+
+    The result is empty for a distribution without parents, and with a
+    rosdistro without REP 159 support.
+
+    :returns: a dict mapping each such repository name to its
+      ``extension_method``
+    """
+    repos = {}
+    for repo_name, repo in distro.repositories.items():
+        extension_method = getattr(repo, 'extension_method', None)
+        if extension_method:
+            repos[repo_name] = extension_method
+    return repos
+
+
+def get_upstream_development_packages(distro):
+    """
+    Return the packages known when fetching the development versions.
+
+    These are the packages in the source of the distribution's own
+    repositories, and the released packages of the repositories it takes
+    from the distributions it extends (get_parent_repositories()): those
+    are taken at their release, and a parent's cache may have no source
+    manifests at all. An own package wins over a parent one of the same
+    name.
+
+    :returns: a dict mapping each package name to its rosdistro package
+    """
+    parent_repos = get_parent_repositories(distro)
+    packages = {}
+    for pkg_name, pkg in distro.release_packages.items():
+        if pkg.repository_name in parent_repos:
+            packages[pkg_name] = pkg
+    for pkg_name, pkg in distro.source_packages.items():
+        if pkg.repository_name not in parent_repos:
+            packages[pkg_name] = pkg
+    return packages
+
+
+class UpstreamDevelopmentDependencyWalker(SourceDependencyWalker):
+    """
+    Walk the source manifests of the distribution's own packages, and the
+    release manifests of the packages it takes from the ones it extends.
+    """
+
+    def __init__(self, distribution_instance, evaluate_condition_context=None):
+        super(UpstreamDevelopmentDependencyWalker, self).__init__(
+            distribution_instance, evaluate_condition_context)
+        self._parent_repos = get_parent_repositories(distribution_instance)
+        self._known_packages = get_upstream_development_packages(distribution_instance)
+
+    def _is_parent_package(self, pkg_name):
+        return self._known_packages[pkg_name].repository_name in self._parent_repos
+
+    def _get_package(self, pkg_name):
+        if self._is_parent_package(pkg_name):
+            return DependencyWalker._get_package(self, pkg_name)
+        return SourceDependencyWalker._get_package(self, pkg_name)
+
+    def _get_package_names(self):
+        return self._known_packages.keys()
+
+    def _get_package_repo(self, name):
+        if self._is_parent_package(name):
+            return DependencyWalker._get_package_repo(self, name)
+        return SourceDependencyWalker._get_package_repo(self, name)
+
+
 # redirect all output to logger
 class CustomLogger(object):
 
@@ -131,7 +207,7 @@ def get_recursive_dependencies(distro, package_names, excludes=None, limit_depth
     excludes = set(excludes or [])
     dependencies = set([])
     if source and distro.source_packages:
-        walker = SourceDependencyWalker(distro)
+        walker = UpstreamDevelopmentDependencyWalker(distro)
     else:
         walker = DependencyWalker(distro)
     if reached_excludes is not None:
@@ -167,7 +243,7 @@ def get_recursive_dependencies_on(distro, package_names, excludes=None, limit=No
     limit = set(limit or [])
     dependencies = set([])
     if source and distro.source_packages:
-        walker = SourceDependencyWalker(distro)
+        walker = UpstreamDevelopmentDependencyWalker(distro)
     else:
         walker = DependencyWalker(distro)
 

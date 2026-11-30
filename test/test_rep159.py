@@ -160,6 +160,9 @@ def index_url(tmp_path_factory):
         'bin_child': _distribution(
             CHILD_PACKAGES, 'binary_import', UNRELEASED_PACKAGES),
         'src_child': _distribution(CHILD_PACKAGES, 'source_rebuild'),
+        # rebuilds base, and lists one of its repositories itself
+        'src_override': _distribution(
+            CHILD_PACKAGES + ['base_core'], 'source_rebuild'),
         'mid': _distribution(list(MID_PACKAGES), 'binary_import'),
         'top': _distribution(
             list(TOP_PACKAGES), 'binary_import', parent='mid'),
@@ -182,7 +185,12 @@ def index_url(tmp_path_factory):
 @pytest.fixture
 def use_distro(index_url, monkeypatch):
     """Make the generator use one distribution of the test index."""
-    def use(name, source=False):
+    def use(name, source=False, parent_source=True):
+        """
+        :param parent_source: False to leave out the source packages of the
+          repositories taken from the distributions it extends, as with a
+          parent whose cache has no source manifests (official Lyrical)
+        """
         dist_file = get_distribution_file(get_index(index_url), name)
         distro = Distribution(
             dist_file,
@@ -191,6 +199,8 @@ def use_distro(index_url, monkeypatch):
         if source:
             # load the source packages, as the distribution cache does
             for repo_name, repo in distro.repositories.items():
+                if not parent_source and getattr(repo, 'extension_method', None):
+                    continue
                 if repo.source_repository:
                     distro.get_source_repo_package_xmls(repo_name)
         monkeypatch.setattr(generator, '_wet_distro', distro)
@@ -252,6 +262,44 @@ def test_upstream_development_deps_stop_at_parent_source_packages(
     data = generate_rosinstall(
         'bin_child', ['child_app'], deps=True, upstream_source_version=True)
     assert _names(data) == {'child_app', 'child_lib'}
+
+
+@requires_rep159
+def test_upstream_development_walks_parent_without_source_manifests(
+        use_distro):
+    use_distro('src_child', source=True, parent_source=False)
+    data = generate_rosinstall(
+        'src_child', ['child_app'], deps=True, upstream_source_version=True)
+    assert _names(data) == {
+        'child_app', 'child_lib', 'base_core', 'base_interfaces'}
+
+
+@requires_rep159
+def test_upstream_development_knows_named_parent_package(use_distro):
+    use_distro('bin_child', source=True, parent_source=False)
+    data = generate_rosinstall(
+        'bin_child', ['child_lib', 'base_msgs'], upstream_source_version=True)
+    assert _names(data) == {'child_lib', 'base_interfaces'}
+
+
+@requires_rep159
+def test_upstream_development_deps_up_to_crosses_parent(use_distro):
+    use_distro('src_child', source=True, parent_source=False)
+    data = generate_rosinstall(
+        'src_child', ['child_app'], deps_up_to=['base_core'], wet_only=True,
+        upstream_source_version=True)
+    assert _names(data) == {'child_app', 'child_lib', 'base_interfaces'}
+
+
+@requires_rep159
+def test_upstream_development_walks_own_override_through_source(use_distro):
+    """base_core is listed by the child, so it is its own."""
+    use_distro('src_override', source=True, parent_source=False)
+    data = generate_rosinstall(
+        'src_override', ['child_app'], deps=True,
+        upstream_source_version=True)
+    assert _names(data) == {
+        'child_app', 'child_lib', 'base_core', 'base_interfaces'}
 
 
 @requires_rep159
