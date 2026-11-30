@@ -65,6 +65,8 @@ PACKAGES = {
 # repository -> its released packages, if not only the one of its name
 REPOSITORY_PACKAGES = {
     'base_interfaces': ['base_msgs', 'base_srvs'],
+    # the fork of base_msgs that 'src_fork' releases itself
+    'my_interfaces': ['base_msgs'],
 }
 # repository -> the packages only in its source
 SOURCE_ONLY_PACKAGES = {
@@ -168,6 +170,9 @@ def index_url(tmp_path_factory):
         # rebuilds base, and lists one of its repositories itself
         'src_override': _distribution(
             CHILD_PACKAGES + ['base_core'], 'source_rebuild'),
+        # rebuilds base, and releases one of its packages from its own fork
+        'src_fork': _distribution(
+            ['child_lib', 'my_interfaces'], 'source_rebuild'),
         'mid': _distribution(list(MID_PACKAGES), 'binary_import'),
         'top': _distribution(
             list(TOP_PACKAGES), 'binary_import', parent='mid'),
@@ -404,6 +409,24 @@ def test_upstream_development_unreleased_parent_repository_gets_its_branch(
         logging.WARNING,
         'The following repositories of the distributions this one extends '
         'have no release and get their development version: base_wip')]
+
+
+@requires_rep159
+def test_upstream_development_own_fork_of_parent_package_wins(use_distro):
+    """base_msgs is in the source of both my_interfaces and base_interfaces."""
+    use_distro('src_fork', source=True)
+    data = generate_rosinstall(
+        'src_fork', ['child_lib'], deps=True, upstream_source_version=True)
+    assert _entries(data) == _expected(
+        ['child_lib', 'my_interfaces'], ['base_interfaces', 'base_core'])
+
+
+@requires_rep159
+def test_upstream_development_named_own_fork_of_parent_package(use_distro):
+    use_distro('src_fork', source=True)
+    data = generate_rosinstall(
+        'src_fork', ['base_msgs'], upstream_source_version=True)
+    assert _entries(data) == _expected(['my_interfaces'], [])
 
 
 def test_upstream_development_without_parents_is_unchanged(use_distro):

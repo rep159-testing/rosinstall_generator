@@ -36,9 +36,11 @@ import os
 import re
 import sys
 
+from catkin_pkg.package import InvalidPackage, parse_package_string
 from rosdistro import get_cached_distribution, get_index, get_index_url
 from rosdistro.dependency_walker import DependencyWalker, SourceDependencyWalker
 from rosdistro.manifest_provider import get_release_tag
+from rosdistro.package import Package
 
 
 def get_distro(distro_name):
@@ -138,18 +140,26 @@ def get_upstream_development_packages(distro):
     from the distributions it extends (get_parent_repositories()): those
     are taken at their release, and a parent's cache may have no source
     manifests at all. An own package wins over a parent one of the same
-    name.
+    name, also when an own repository of another name (a fork) holds it.
 
     :returns: a dict mapping each package name to its rosdistro package
     """
     parent_repos = get_parent_repositories(distro)
+    if not parent_repos:
+        return dict(distro.source_packages)
     packages = {}
     for pkg_name, pkg in distro.release_packages.items():
         if pkg.repository_name in parent_repos:
             packages[pkg_name] = pkg
-    for pkg_name, pkg in distro.source_packages.items():
-        if pkg.repository_name not in parent_repos:
-            packages[pkg_name] = pkg
+    # rosdistro keeps one repository per source package name, a parent's
+    # when it loads the parent's source manifests last: look in each own
+    # repository instead (from the distribution cache, as source_packages)
+    for repo_name, repo in distro.repositories.items():
+        if repo_name in parent_repos or not repo.source_repository:
+            continue
+        for pkg_name in distro.get_source_repo_package_xmls(repo_name) or []:
+            if pkg_name[0] != '_':
+                packages[pkg_name] = Package(pkg_name, repo_name)
     return packages
 
 
@@ -171,15 +181,25 @@ class UpstreamDevelopmentDependencyWalker(SourceDependencyWalker):
     def _get_package(self, pkg_name):
         if self._is_parent_package(pkg_name):
             return DependencyWalker._get_package(self, pkg_name)
-        return SourceDependencyWalker._get_package(self, pkg_name)
+        if pkg_name not in self._packages:
+            # from the repository it is known in, which may not be the one
+            # rosdistro's source_packages has for its name
+            repo_name = self._known_packages[pkg_name].repository_name
+            pkg_xml = self._distribution_instance.get_source_repo_package_xmls(repo_name)[pkg_name][1]
+            try:
+                self._packages[pkg_name] = parse_package_string(pkg_xml)
+            except InvalidPackage as e:
+                raise InvalidPackage(pkg_name + ': %s' % str(e))
+        return self._packages[pkg_name]
 
     def _get_package_names(self):
         return self._known_packages.keys()
 
     def _get_package_repo(self, name):
+        repo = self._distribution_instance.repositories[self._known_packages[name].repository_name]
         if self._is_parent_package(name):
-            return DependencyWalker._get_package_repo(self, name)
-        return SourceDependencyWalker._get_package_repo(self, name)
+            return repo.release_repository
+        return repo.source_repository
 
 
 # redirect all output to logger
