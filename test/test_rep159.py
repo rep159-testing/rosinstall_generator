@@ -88,6 +88,11 @@ DEPENDS = dict(PACKAGES, base_tools=[])
 DEPENDS.update(UNRELEASED_PACKAGES)
 DEPENDS.update(MID_PACKAGES)
 DEPENDS.update(TOP_PACKAGES)
+# released without a version by the parent of 'wip_child'
+UNRELEASED_PARENT_PACKAGES = {
+    'base_wip': [],
+}
+DEPENDS.update(UNRELEASED_PARENT_PACKAGES)
 
 
 def _release(name, version='1.0.0-1'):
@@ -166,6 +171,10 @@ def index_url(tmp_path_factory):
         'mid': _distribution(list(MID_PACKAGES), 'binary_import'),
         'top': _distribution(
             list(TOP_PACKAGES), 'binary_import', parent='mid'),
+        'wip_base': _distribution(
+            ['base_core'], unreleased_names=list(UNRELEASED_PARENT_PACKAGES)),
+        'wip_child': _distribution(
+            ['child_lib'], 'binary_import', parent='wip_base'),
     }
     index = ['%YAML 1.1', '---', 'distributions:']
     for name, content in distributions.items():
@@ -300,6 +309,108 @@ def test_upstream_development_walks_own_override_through_source(use_distro):
         upstream_source_version=True)
     assert _names(data) == {
         'child_app', 'child_lib', 'base_core', 'base_interfaces'}
+
+
+def _url(repo_name):
+    return 'https://example.com/%s.git' % repo_name
+
+
+def _entries(rosinstall_data):
+    """Return local-name -> (uri, version)."""
+    return {
+        e['local-name']: (e['uri'], e['version'])
+        for e in (list(entry.values())[0] for entry in rosinstall_data)}
+
+
+def _expected(own, parents):
+    """Own repositories at their branch, parent ones at their release."""
+    expected = {n: (_url(n), 'main') for n in own}
+    expected.update({n: (_url(n), '1.0.0') for n in parents})
+    return expected
+
+
+@requires_rep159
+def test_upstream_development_gives_parents_their_release(use_distro):
+    use_distro('src_child', source=True, parent_source=False)
+    data = generate_rosinstall(
+        'src_child', ['child_app'], deps=True, upstream_source_version=True)
+    assert _entries(data) == _expected(
+        ['child_app', 'child_lib'], ['base_core', 'base_interfaces'])
+
+
+@requires_rep159
+def test_upstream_development_gives_parents_their_release_with_source_manifests(
+        use_distro):
+    """A source_rebuild child rebuilds what its parent released."""
+    use_distro('src_child', source=True)
+    data = generate_rosinstall(
+        'src_child', ['child_app'], deps=True, upstream_source_version=True)
+    assert _entries(data) == _expected(
+        ['child_app', 'child_lib'], ['base_core', 'base_interfaces'])
+
+
+@requires_rep159
+def test_upstream_development_gives_binary_import_parents_their_release(
+        use_distro):
+    use_distro('bin_child', source=True, parent_source=False)
+    data = generate_rosinstall(
+        'bin_child', ['child_app'], deps=True, upstream_source_version=True,
+        include_binary_import_parents=True)
+    assert _entries(data) == _expected(
+        ['child_app', 'child_lib'], ['base_core', 'base_interfaces'])
+
+
+@requires_rep159
+def test_upstream_development_gives_every_ancestor_its_release(use_distro):
+    use_distro('top', source=True, parent_source=False)
+    data = generate_rosinstall(
+        'top', ['top_app'], deps=True, upstream_source_version=True,
+        include_binary_import_parents=True)
+    assert _entries(data) == _expected(
+        ['top_app'], ['mid_lib', 'base_core', 'base_interfaces'])
+
+
+@requires_rep159
+def test_upstream_development_keeps_own_override_at_its_branch(use_distro):
+    use_distro('src_override', source=True, parent_source=False)
+    data = generate_rosinstall(
+        'src_override', ['child_app'], deps=True,
+        upstream_source_version=True)
+    assert _entries(data) == _expected(
+        ['child_app', 'child_lib', 'base_core'], ['base_interfaces'])
+
+
+@requires_rep159
+def test_upstream_development_repos_all_with_parents(use_distro):
+    use_distro('bin_child', source=True, parent_source=False)
+    data = generate_rosinstall(
+        'bin_child', [], repo_names=['ALL'], upstream_source_version=True,
+        include_binary_import_parents=True)
+    assert _entries(data) == _expected(
+        ['child_app', 'child_lib', 'child_wip'],
+        ['base_core', 'base_interfaces'])
+
+
+@requires_rep159
+def test_upstream_development_unreleased_parent_repository_gets_its_branch(
+        use_distro, caplog):
+    use_distro('wip_child', source=True, parent_source=False)
+    with caplog.at_level(logging.INFO, logger='rosinstall_generator'):
+        data = generate_rosinstall(
+            'wip_child', [], repo_names=['child_lib', 'base_wip'],
+            upstream_source_version=True)
+    assert _entries(data) == _expected(['child_lib', 'base_wip'], [])
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [(
+        logging.WARNING,
+        'The following repositories of the distributions this one extends '
+        'have no release and get their development version: base_wip')]
+
+
+def test_upstream_development_without_parents_is_unchanged(use_distro):
+    use_distro('base', source=True)
+    data = generate_rosinstall(
+        'base', ['base_msgs'], deps=True, upstream_source_version=True)
+    assert _entries(data) == _expected(['base_core', 'base_interfaces'], [])
 
 
 @requires_rep159

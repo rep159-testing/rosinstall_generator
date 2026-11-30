@@ -525,8 +525,20 @@ def generate_rosinstall(distro_name, names,
                 if repos_without_release:
                     logger.warn('The following repositories without a release will be ignored: %s' % ', '.join(sorted(repos_without_release)))
                     [repos.pop(repo_name) for repo_name in repos_without_release]
-            logger.debug('Generate rosinstall entries for wet repositories: %s' % ', '.join(sorted(repos.keys())))
+            # REP 159: the repositories taken from the distributions it extends get their release
+            released_parent_repos = {}
+            if upstream_source_version:
+                parent_repos = get_parent_repositories(wet_distro)
+                for repo_name in [n for n in repos if n in parent_repos]:
+                    release_repo = repos[repo_name].release_repository
+                    if release_repo and release_repo.version:
+                        released_parent_repos[repo_name] = repos.pop(repo_name)
+                unreleased_parent_repos = set(repos) & set(parent_repos)
+                if unreleased_parent_repos:
+                    logger.warning('The following repositories of the distributions this one extends have no release and get their development version: %s' % ', '.join(sorted(unreleased_parent_repos)))
+            logger.debug('Generate rosinstall entries for wet repositories: %s' % ', '.join(sorted(set(repos) | set(released_parent_repos))))
             wet_rosinstall_data = generate_rosinstall_for_repos(repos, version_tag=upstream_version_tag, tar=tar)
+            wet_rosinstall_data += generate_rosinstall_for_repos(released_parent_repos, version_tag=True, tar=tar)
             rosinstall_data += wet_rosinstall_data
         else:
             logger.debug('Generate rosinstall entries for wet packages: %s' % ', '.join(sorted(result.wet_package_names)))
