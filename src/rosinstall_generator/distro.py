@@ -59,6 +59,53 @@ def get_package_names(distro):
     return released_names, unreleased_names
 
 
+def get_binary_import_parent_repositories(distro):
+    """
+    Return the repositories a distribution takes as binaries from others.
+
+    REP 159 lets a distribution (format 3) extend parent distributions.
+    rosdistro merges the repositories of the parents into it and sets
+    ``origin_distro`` on each to the distribution that releases it: the
+    distribution itself for its own repositories and for those it takes
+    through a ``source_rebuild`` parent (it rebuilds them), and for those it
+    takes through a ``binary_import`` parent, the distribution that released
+    them there: the parent, or an ancestor the parent binary_imports in turn.
+    The packages of the latter are meant to be installed as binaries, not
+    built from source.
+
+    The result is empty for a distribution without ``binary_import`` parents,
+    and with a rosdistro without REP 159 support (no ``origin_distro``).
+
+    :returns: a dict mapping each such repository name to its
+      ``origin_distro``
+    """
+    repos = {}
+    for repo_name, repo in distro.repositories.items():
+        origin = getattr(repo, 'origin_distro', None)
+        if origin and origin != distro.name:
+            repos[repo_name] = origin
+    return repos
+
+
+def get_binary_import_parent_packages(distro):
+    """
+    Return the packages a distribution takes as binaries from others.
+
+    These are the release and source packages of the repositories returned by
+    get_binary_import_parent_repositories().
+
+    :returns: a dict mapping each such package name to the ``origin_distro``
+      of its repository
+    """
+    repos = get_binary_import_parent_repositories(distro)
+    packages = {}
+    for distro_packages in (distro.release_packages, distro.source_packages):
+        for pkg_name, pkg in distro_packages.items():
+            if pkg.repository_name in repos:
+                packages[pkg_name] = repos[pkg.repository_name]
+    return packages
+
+
 # redirect all output to logger
 class CustomLogger(object):
 
@@ -71,13 +118,31 @@ class CustomLogger(object):
             self.logger.log(logging.DEBUG, line.rstrip())
 
 
-def get_recursive_dependencies(distro, package_names, excludes=None, limit_depth=None, source=False):
+DEPEND_TYPES = ['buildtool', 'buildtool_export', 'build', 'build_export', 'run', 'test']
+
+
+def get_recursive_dependencies(distro, package_names, excludes=None, limit_depth=None, source=False, reached_excludes=None):
+    """
+    Return the packages the given packages depend on recursively.
+
+    :param reached_excludes: if a set is given, the excluded names that a
+      walked package depends on directly are added to it
+    """
     excludes = set(excludes or [])
     dependencies = set([])
     if source and distro.source_packages:
         walker = SourceDependencyWalker(distro)
     else:
         walker = DependencyWalker(distro)
+    if reached_excludes is not None:
+        # the walker calls get_depends for each package it walks
+        get_depends = walker.get_depends
+
+        def get_depends_recording_excludes(pkg_name, depend_type, ros_packages_only=False):
+            depends = get_depends(pkg_name, depend_type, ros_packages_only=ros_packages_only)
+            reached_excludes.update(depends & excludes)
+            return depends
+        walker.get_depends = get_depends_recording_excludes
     # redirect all stderr output to logger
     stderr = sys.stderr
     sys.stderr = CustomLogger()
@@ -86,7 +151,7 @@ def get_recursive_dependencies(distro, package_names, excludes=None, limit_depth
             try:
                 dependencies |= walker.get_recursive_depends(
                     pkg_name,
-                    ['buildtool', 'buildtool_export', 'build', 'build_export', 'run', 'test'],
+                    DEPEND_TYPES,
                     ros_packages_only=True,
                     ignore_pkgs=dependencies | excludes, limit_depth=limit_depth)
             except AssertionError as e:
@@ -118,7 +183,7 @@ def get_recursive_dependencies_on(distro, package_names, excludes=None, limit=No
         for pkg_name in package_names:
             dependencies |= walker.get_recursive_depends_on(
                 pkg_name,
-                ['buildtool', 'buildtool_export', 'build', 'build_export', 'run', 'test'],
+                DEPEND_TYPES,
                 ignore_pkgs=dependencies | excludes)
     finally:
         sys.stderr = stderr
