@@ -69,7 +69,7 @@ def main(argv=sys.argv[1:]):
     group.add_argument('--upstream', action='store_true', default=False,
         help='Fetch the release tag of catkin packages from the upstream repo instead of the gbp. Note that this implies always fetching the whole repository which might contain additional (unreleased) packages.')
     group.add_argument('--upstream-development', action='store_true', default=False,
-        help='Fetch the development version of catkin packages from the upstream repo instead of the gbp. Be aware that the development version might not even be intended to build between releases. Note that this implies always fetching the whole repository which might contain additional (unreleased) packages.')
+        help="Fetch the development version of catkin packages from the upstream repo instead of the gbp. Be aware that the development version might not even be intended to build between releases. Note that this implies always fetching the whole repository which might contain additional (unreleased) packages. With a REP 159 distribution, the repositories it takes from the distributions it extends get their release version instead, as with '--upstream'.")
 
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--deps', action='store_true', default=False,
